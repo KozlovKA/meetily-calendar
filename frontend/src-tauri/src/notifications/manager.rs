@@ -78,7 +78,7 @@ impl<R: Runtime> NotificationManager<R> {
     }
 
     /// Show a notification if all conditions are met
-    pub async fn show_notification(&self, notification: Notification) -> Result<()> {
+    pub async fn show_notification(&self, mut notification: Notification) -> Result<()> {
         // Ensure system is initialized
         if !*self.initialized.read().await {
             self.initialize().await?;
@@ -97,6 +97,13 @@ impl<R: Runtime> NotificationManager<R> {
             "Notification showing; type={}, enabled=true",
             notification.notification_type.log_label()
         );
+
+        // Sound only for meeting reminders (other notifications stay silent, as before),
+        // and only while the "notification sound" setting is on
+        let sound_on = self.settings.read().await.notification_sound;
+        notification.sound = notification.sound
+            && sound_on
+            && matches!(notification.notification_type, NotificationType::MeetingReminder(_));
 
         // Show the notification
         self.system_handler.show_notification(notification).await

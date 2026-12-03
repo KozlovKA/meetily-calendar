@@ -10,6 +10,7 @@ use super::devices::AudioDevice;
 use super::recording_state::{AudioChunk, AudioError, RecordingState, DeviceType};
 use super::audio_processing::{audio_to_mono, LoudnessNormalizer, NoiseSuppressionProcessor, HighPassFilter};
 use super::vad::{ContinuousVadProcessor};
+use super::transcription::worker::mark_speech_activity;
 
 /// How long a silence must last before the VAD closes a speech segment, and
 /// therefore how long the audio clips handed to the ASR engine are.
@@ -1140,6 +1141,9 @@ impl AudioPipeline {
         // STEP 3: Send mixed audio for transcription (VAD + Whisper)
         match self.vad_processor.process_audio(&mixed_with_gain) {
             Ok(speech_segments) => {
+                if !speech_segments.is_empty() || self.vad_processor.is_speaking() {
+                    mark_speech_activity();
+                }
                 for segment in speech_segments {
                     let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
                     if segment.samples.len() >= 800 {
@@ -1161,7 +1165,11 @@ impl AudioPipeline {
                     }
                 }
             }
-            Err(error) => self.log_stats.record_vad_failure(VadOperation::Process, &error),
+            Err(error) => {
+                // Can't tell speech from silence: never let auto-stop cut the recording
+                mark_speech_activity();
+                self.log_stats.record_vad_failure(VadOperation::Process, &error)
+            }
         }
 
         // STEP 4: Send mixed audio for recording (WAV file)

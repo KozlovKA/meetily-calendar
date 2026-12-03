@@ -39,6 +39,7 @@ pub(crate) use perf_trace;
 pub mod analytics;
 pub mod api;
 pub mod audio;
+pub mod calendar;
 pub mod config;
 pub mod console_utils;
 pub mod database;
@@ -577,6 +578,7 @@ pub fn run() {
         .manage(Arc::new(RwLock::new(
             None::<notifications::manager::NotificationManager<tauri::Wry>>,
         )) as NotificationManagerState<tauri::Wry>)
+        .manage(calendar::CalendarState::new())
         .manage(audio::init_system_audio_state())
         .manage(summary::summary_engine::ModelManagerState(Arc::new(tokio::sync::Mutex::new(None))))
         .setup(|_app| {
@@ -656,6 +658,13 @@ pub fn run() {
                     }
                 }
             });
+
+            // Calendar-based meeting reminders (ICS feeds)
+            {
+                let cal_state = _app.state::<calendar::CalendarStateHandle>().inner().clone();
+                calendar::spawn_scheduler(_app.handle().clone(), cal_state.clone());
+                calendar::spawn_auto_stop(_app.handle().clone(), cal_state);
+            }
 
             // Set models directory to use app_data_dir (unified storage location)
             whisper_engine::commands::set_models_directory(&_app.handle());
@@ -896,6 +905,12 @@ pub fn run() {
             // Language preference commands
             set_language_preference,
             // Notification system commands
+            calendar::commands::calendar_get_settings,
+            calendar::commands::calendar_set_settings,
+            calendar::commands::calendar_sync_now,
+            calendar::commands::calendar_get_status,
+            calendar::commands::calendar_request_macos_access,
+            calendar::auto_stop::auto_stop_snooze,
             notifications::commands::get_notification_settings,
             notifications::commands::set_notification_settings,
             notifications::commands::request_notification_permission,

@@ -127,6 +127,60 @@ export default function RootLayout({
     };
   }, [showOnboarding]);
 
+  // Calendar reminder: meeting is starting, offer to start recording
+  useEffect(() => {
+    const unlisten = listen<{ title: string; start: string; meeting_url?: string | null }>(
+      'calendar-meeting-starting',
+      (event) => {
+        if (showOnboarding) return;
+        const title = event.payload?.title || 'Meeting';
+        toast(`"${title}" is starting`, {
+          description: 'Start recording this meeting?',
+          duration: 120000,
+          action: {
+            label: 'Start recording',
+            onClick: () => {
+              sessionStorage.setItem('pendingMeetingTitle', title);
+              if (window.location.pathname === '/') {
+                window.dispatchEvent(new CustomEvent('start-recording-from-sidebar'));
+              } else {
+                sessionStorage.setItem('autoStartRecording', 'true');
+                window.location.assign('/');
+              }
+            },
+          },
+          cancel: { label: 'Not now', onClick: () => {} },
+        });
+      }
+    );
+    return () => {
+      unlisten.then(fn => fn());
+    };
+  }, [showOnboarding]);
+
+  // Auto-stop countdown (silence / calendar meeting ended)
+  useEffect(() => {
+    const unlistenPending = listen<{ message: string; seconds: number }>('auto-stop-pending', (event) => {
+      const { message, seconds } = event.payload;
+      toast.warning(message, {
+        id: 'auto-stop',
+        description: `Recording will stop in ${seconds} seconds.`,
+        duration: seconds * 1000,
+        action: {
+          label: 'Keep recording',
+          onClick: () => {
+            invoke('auto_stop_snooze').catch((e) => console.error('auto_stop_snooze failed', e));
+          },
+        },
+      });
+    });
+    const unlistenCancel = listen('auto-stop-cancelled', () => toast.dismiss('auto-stop'));
+    return () => {
+      unlistenPending.then(fn => fn());
+      unlistenCancel.then(fn => fn());
+    };
+  }, []);
+
   // Handle file drop for audio import
   const handleFileDrop = useCallback((paths: string[]) => {
     // Check if beta features are enabled (read from localStorage directly since we're outside ConfigProvider)

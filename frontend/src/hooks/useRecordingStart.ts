@@ -58,6 +58,14 @@ export function useRecordingStart(
 
   // Generate meeting title with timestamp
   const generateMeetingTitle = useCallback(() => {
+    // A calendar reminder may have queued the real meeting name
+    if (typeof window !== 'undefined') {
+      const calendarTitle = sessionStorage.getItem('pendingMeetingTitle');
+      if (calendarTitle) {
+        sessionStorage.removeItem('pendingMeetingTitle');
+        return calendarTitle.slice(0, 120);
+      }
+    }
     const now = new Date();
     const day = String(now.getDate()).padStart(2, '0');
     const month = String(now.getMonth() + 1).padStart(2, '0');

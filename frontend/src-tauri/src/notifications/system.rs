@@ -5,6 +5,9 @@ use tauri::{AppHandle, Runtime};
 use tauri_plugin_notification::NotificationExt;
 use std::time::Duration;
 
+/// Sound played with notifications that ask for it (meeting reminders)
+const REMINDER_SOUND: &str = "Glass";
+
 /// Cross-platform system notification handler
 pub struct SystemNotificationHandler<R: Runtime> {
     app_handle: AppHandle<R>,
@@ -19,24 +22,28 @@ impl<R: Runtime> SystemNotificationHandler<R> {
 
     /// Show a notification using Tauri's notification plugin
     pub async fn show_notification(&self, notification: Notification) -> Result<()> {
-        log_info!("Attempting to show notification: {}", notification.title);
+        log_info!("Attempting to show notification; type={}", notification.notification_type.log_label());
 
         // Check if DND is active and respect user settings
         if self.is_dnd_active().await && self.should_respect_dnd(&notification) {
-            log_info!("DND is active, skipping notification: {}", notification.title);
+            log_info!("DND is active, skipping notification; type={}", notification.notification_type.log_label());
             return Ok(());
         }
 
         // Use Tauri notification for all platforms
-        log_info!("Showing Tauri notification: {}", notification.title);
+        log_info!("Showing Tauri notification; type={}", notification.notification_type.log_label());
 
-        let builder = self.app_handle.notification().builder()
+        let mut builder = self.app_handle.notification().builder()
             .title(&notification.title)
             .body(&notification.body);
+        if notification.sound {
+            // macOS system sound name (/System/Library/Sounds)
+            builder = builder.sound(REMINDER_SOUND);
+        }
 
         match builder.show() {
             Ok(_) => {
-                log_info!("Successfully showed Tauri notification: {}", notification.title);
+                log_info!("Successfully showed Tauri notification; type={}", notification.notification_type.log_label());
                 Ok(())
             }
             Err(e) => {

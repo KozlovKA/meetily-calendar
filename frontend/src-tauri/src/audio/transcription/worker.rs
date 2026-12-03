@@ -7,7 +7,7 @@ use super::provider::TranscriptionError;
 use crate::audio::AudioChunk;
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -21,6 +21,27 @@ static SPEECH_DETECTED_EMITTED: AtomicBool = AtomicBool::new(false);
 /// Reset the speech detected flag for a new recording session
 pub fn reset_speech_detected_flag() {
     SPEECH_DETECTED_EMITTED.store(false, Ordering::SeqCst);
+    let now = chrono::Utc::now().timestamp();
+    RECORDING_STARTED_UNIX.store(now, Ordering::SeqCst);
+    LAST_SPEECH_UNIX.store(now, Ordering::SeqCst);
+}
+
+// Speech activity clock for auto-stop on silence (unix seconds). Fed by voice
+// detection in the audio pipeline, not by transcripts: those can lag or fail.
+static RECORDING_STARTED_UNIX: AtomicI64 = AtomicI64::new(0);
+static LAST_SPEECH_UNIX: AtomicI64 = AtomicI64::new(0);
+
+/// Record that speech was heard (or the user asked to keep recording).
+pub fn mark_speech_activity() {
+    LAST_SPEECH_UNIX.store(chrono::Utc::now().timestamp(), Ordering::SeqCst);
+}
+
+/// (recording started, last speech) as unix seconds for the current session.
+pub fn speech_clock() -> (i64, i64) {
+    (
+        RECORDING_STARTED_UNIX.load(Ordering::SeqCst),
+        LAST_SPEECH_UNIX.load(Ordering::SeqCst),
+    )
 }
 
 /// Returns true if the transcript text is non-trivial and should be emitted.
