@@ -232,7 +232,7 @@ export function CalendarSettings() {
                 disabled={busy}
                 onCheckedChange={(prompt_at_start) => save({ prompt_at_start })}
               />
-              At start, open Meetily with a “Start recording” button
+              At start, ask again with a “Start recording” panel on top of other windows
             </label>
           </div>
 

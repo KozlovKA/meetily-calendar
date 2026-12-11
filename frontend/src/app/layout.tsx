@@ -127,34 +127,51 @@ export default function RootLayout({
     };
   }, [showOnboarding]);
 
-  // Calendar reminder: meeting is starting, offer to start recording
+  // Calendar reminder: the always-on-top panel (calendar/prompt.rs) and this toast ask the same question
   useEffect(() => {
-    const unlisten = listen<{ title: string; start: string; meeting_url?: string | null }>(
+    const startRecordingFor = (title: string) => {
+      sessionStorage.setItem('pendingMeetingTitle', title);
+      if (window.location.pathname === '/') {
+        window.dispatchEvent(new CustomEvent('start-recording-from-sidebar'));
+      } else {
+        sessionStorage.setItem('autoStartRecording', 'true');
+        window.location.assign('/');
+      }
+    };
+    const closePanel = () => {
+      invoke('calendar_prompt_answer', { startRecording: false }).catch((e) =>
+        console.error('calendar_prompt_answer failed', e)
+      );
+    };
+    const unlistenStarting = listen<{ title: string; start: string; meeting_url?: string | null }>(
       'calendar-meeting-starting',
       (event) => {
         if (showOnboarding) return;
         const title = event.payload?.title || 'Meeting';
         toast(`"${title}" is starting`, {
+          id: 'calendar-start',
           description: 'Start recording this meeting?',
           duration: 120000,
           action: {
             label: 'Start recording',
             onClick: () => {
-              sessionStorage.setItem('pendingMeetingTitle', title);
-              if (window.location.pathname === '/') {
-                window.dispatchEvent(new CustomEvent('start-recording-from-sidebar'));
-              } else {
-                sessionStorage.setItem('autoStartRecording', 'true');
-                window.location.assign('/');
-              }
+              startRecordingFor(title);
+              closePanel();
             },
           },
-          cancel: { label: 'Not now', onClick: () => {} },
+          cancel: { label: 'Not now', onClick: closePanel },
         });
       }
     );
+    const unlistenStart = listen<{ title: string }>('calendar-start-recording', (event) => {
+      if (showOnboarding) return;
+      startRecordingFor(event.payload?.title || 'Meeting');
+    });
+    const unlistenClosed = listen('calendar-prompt-closed', () => toast.dismiss('calendar-start'));
     return () => {
-      unlisten.then(fn => fn());
+      unlistenStarting.then(fn => fn());
+      unlistenStart.then(fn => fn());
+      unlistenClosed.then(fn => fn());
     };
   }, [showOnboarding]);
 

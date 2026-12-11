@@ -911,6 +911,8 @@ pub fn run() {
             calendar::commands::calendar_get_status,
             calendar::commands::calendar_request_macos_access,
             calendar::auto_stop::auto_stop_snooze,
+            calendar::prompt::calendar_prompt_current,
+            calendar::prompt::calendar_prompt_answer,
             notifications::commands::get_notification_settings,
             notifications::commands::set_notification_settings,
             notifications::commands::request_notification_permission,

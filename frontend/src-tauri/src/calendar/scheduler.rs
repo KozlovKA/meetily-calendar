@@ -1,4 +1,5 @@
 use super::ics::{self, CalendarEvent};
+use super::prompt::{self, MeetingPrompt};
 use super::settings::{self, CalendarSettings};
 use crate::notifications::commands::NotificationManagerState;
 use crate::notifications::{Notification, NotificationPriority, NotificationTimeout, NotificationType};
@@ -27,6 +28,8 @@ pub struct CalendarState {
     /// When the last sync started, successful or not
     last_attempt: RwLock<Option<DateTime<Utc>>>,
     pub last_error: RwLock<Option<String>>,
+    /// Meeting the always-on-top panel is asking about
+    pub prompt: RwLock<Option<MeetingPrompt>>,
     force_sync: AtomicBool,
     wake: Notify,
 }
@@ -41,6 +44,7 @@ impl CalendarState {
             last_sync: RwLock::new(None),
             last_attempt: RwLock::new(None),
             last_error: RwLock::new(None),
+            prompt: RwLock::new(None),
             force_sync: AtomicBool::new(true),
             wake: Notify::new(),
         })
@@ -216,9 +220,15 @@ async fn notify(app: &AppHandle<Wry>, title: String, body: String, minutes: u64)
     let lock = notif_state.read().await;
     let notification = Notification::new(title, body, NotificationType::MeetingReminder(minutes))
         .with_priority(NotificationPriority::High)
-        .with_timeout(NotificationTimeout::Seconds(15));
+        .with_timeout(NotificationTimeout::Seconds(15))
+        // On macOS the app plays the sound itself, see prompt::chime
+        .with_sound(!cfg!(target_os = "macos"));
     match lock.as_ref() {
         Some(manager) => {
+            let settings = manager.get_settings().await;
+            if settings.notification_sound && !settings.manual_dnd_mode {
+                prompt::chime();
+            }
             if let Err(e) = manager.show_notification(notification).await {
                 log::error!("calendar: failed to show reminder: {}", e);
             }
@@ -261,7 +271,29 @@ fn ask_for_macos_access(app: AppHandle<Wry>, state: CalendarStateHandle) {
     });
 }
 
-async fn run_action(app: &AppHandle<Wry>, action: &Action) {
+/// Show the always-on-top panel for this meeting. False when it could not be shown.
+async fn show_prompt(
+    app: &AppHandle<Wry>,
+    state: &CalendarState,
+    event: &CalendarEvent,
+    returns_at_start: bool,
+) -> bool {
+    let prompt = MeetingPrompt {
+        title: event.title.clone(),
+        start: event.start,
+        end: event.end,
+        returns_at_start,
+    };
+    match prompt::show(app, state, prompt).await {
+        Ok(()) => true,
+        Err(e) => {
+            log::error!("calendar: failed to show meeting prompt: {}", e);
+            false
+        }
+    }
+}
+
+async fn run_action(app: &AppHandle<Wry>, state: &CalendarState, s: &CalendarSettings, action: &Action) {
     match action {
         Action::Remind { event, minutes, .. } => {
             let body = if *minutes == 1 {
@@ -271,10 +303,14 @@ async fn run_action(app: &AppHandle<Wry>, action: &Action) {
             };
             notify(app, event.title.clone(), body, *minutes).await;
             request_attention(app);
+            show_prompt(app, state, event, s.prompt_at_start).await;
         }
         Action::Start { event, .. } => {
             notify(app, event.title.clone(), "Meeting is starting. Start recording?".to_string(), 0).await;
-            crate::tray::focus_main_window(app);
+            // The panel sits above the meeting app, so the main window stays where it is
+            if !show_prompt(app, state, event, false).await {
+                crate::tray::focus_main_window(app);
+            }
             let payload = MeetingStartingPayload {
                 title: event.title.clone(),
                 start: event.start,
@@ -296,6 +332,8 @@ pub fn spawn_scheduler(app: AppHandle<Wry>, state: CalendarStateHandle) {
         log::info!("calendar: scheduler started");
         loop {
             let s = state.settings.read().await.clone();
+            // The panel page polls too; this covers a page that failed to load
+            prompt::refresh(&app, &state).await;
             if s.enabled && s.source_count() > 0 {
                 if s.use_macos_calendar && !asked_for_access && !super::macos::has_access() {
                     asked_for_access = true;
@@ -334,7 +372,7 @@ pub fn spawn_scheduler(app: AppHandle<Wry>, state: CalendarStateHandle) {
                             continue;
                         }
                         fired.insert(key.clone(), start);
-                        run_action(&app, action).await;
+                        run_action(&app, &state, &s, action).await;
                     }
                 }
                 fired.retain(|_, start| *start > now - Duration::days(1));
